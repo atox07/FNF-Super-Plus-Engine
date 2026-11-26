@@ -279,7 +279,7 @@ class CameraEditorSubState extends FlxSubState
 		eventZoom.minText.visible = eventZoom.maxText.visible = eventZoom.valueText.visible = false;
 		zoomOnly.add(eventZoom);
 		properties.push(c -> eventZoom.value = FlxMath.bound(c.value.zoom, 0.1, 3));
-		choiceField(panel, x, 251, 'Direction', CameraCue.directions, c -> c.value.direction, (c, v) -> c.value.direction = v);
+		choiceField(panel, x, 251, 'Direction', _ -> CameraCue.directions, c -> c.value.direction, (c, v) -> c.value.direction = v);
 		choiceField(panel, x, 223, 'Easing', c -> c.name == CameraCue.FOCUS ? CameraCue.eases : CameraCue.eases.filter(ease -> ease != 'classic'),
 			c -> c.value.ease, (c, v) -> c.value.ease = v);
 		choiceField(focusOnly, x, 135, 'Target', _ -> CameraCue.targets, c -> c.value.target, (c, v) -> c.value.target = v);

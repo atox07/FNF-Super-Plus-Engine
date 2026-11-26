@@ -5,6 +5,7 @@ import backend.CameraCue.CameraPoint;
 import backend.CameraCue.CameraTransition;
 import backend.CameraCue.CameraValues;
 import backend.Song.SwagSong;
+import backend.StageData;
 import backend.StageData.StageFile;
 import objects.Character;
 import states.editors.StageEditorState.LuaPhase;
