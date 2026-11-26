@@ -8,6 +8,7 @@ import backend.Song.SwagSong;
 import backend.StageData;
 import backend.StageData.StageFile;
 import objects.Character;
+import objects.Note;
 import states.editors.StageEditorState.LuaPhase;
 
 typedef CameraEditorClip =
@@ -88,6 +89,8 @@ class CameraEditorScene
 				sprites.add(opp);
 			if (!placed.exists('boyfriend'))
 				sprites.add(player);
+			for (character in characters)
+				character.active = false;
 		}
 		catch (error:Dynamic)
 		{
@@ -110,15 +113,28 @@ class CameraEditorScene
 			{
 				if (note == null || note[1] < 0)
 					continue;
-				var lane:Int = Std.int(note[1]);
-				var player = lane % 8 < 4 ? section.mustHitSection : !section.mustHitSection;
-				var gf = note[3] == 'GF Sing' || (section.gfSection && lane % 8 < 4);
-				var role = gf && characters.exists('Girlfriend') ? 'Girlfriend' : player ? 'Player' : 'Opponent';
+				var lane = Std.int(note[1]);
+				var player = lane < directions.length;
+				var rawType:Dynamic = note[3];
+				var noteType:String = rawType == null ? '' : (rawType is String) ? rawType : Note.defaultNoteTypes[Std.int(rawType)];
+				if (noteType == 'No Animation' || (player && noteType == 'Hurt Note'))
+					continue;
+
+				var gf = noteType == 'GF Sing' || (section.gfSection && player == section.mustHitSection);
+				var role = gf ? 'Girlfriend' : player ? 'Player' : 'Opponent';
+				var character = characters.get(role);
+				if (character == null)
+					continue;
+
 				var time:Float = note[0];
 				var hold:Float = note[2] == null ? 0 : note[2];
-				var alt = note[3] == 'Alt Animation' || (!player && section.altAnim);
-				notes.get(role).push({time: time, end: time + hold + CameraCue.stepLength(song.bpm, time) * 2,
-					animation: 'sing' + directions[lane % 4] + (alt ? '-alt' : '')});
+				if (!Math.isFinite(hold) || hold < 0)
+					hold = 0;
+				var alt = noteType == 'Alt Animation' || (!player && section.altAnim);
+				var animation = 'sing' + directions[lane % directions.length] + (alt ? '-alt' : '');
+				var singDuration = Math.isFinite(character.singDuration) && character.singDuration > 0 ? character.singDuration : 4;
+				var end = time + hold + CameraCue.stepLength(song.bpm, time + hold) * singDuration * 1.1;
+				notes.get(role).push({time: time, end: end, animation: animation});
 			}
 		}
 		for (list in notes)
@@ -154,7 +170,7 @@ class CameraEditorScene
 		var char = new Character(position[0], position[1], id == null || id == '' ? fallback : id, role == 'Player');
 		char.x += char.positionArray[0];
 		char.y += char.positionArray[1];
-		char.active = false;
+		char.animPaused = true;
 		characters.set(role, char);
 		points.set(role, CameraCue.focus(char, role, offset));
 		return char;
@@ -249,30 +265,60 @@ class CameraEditorScene
 					continue;
 				}
 			}
-			var beat = Math.floor(Conductor.getBeat(time));
-			var idle = character.hasAnimation('idle') ? 'idle' : beat % 2 == 0 ? 'danceLeft' : 'danceRight';
+			var beatsPerDance = Std.int(Math.max(1, character.danceEveryNumBeats));
+			var dance = Math.floor(Conductor.getBeat(time) / beatsPerDance);
+			var idleStart = Conductor.beatToSeconds(dance * beatsPerDance);
+			if (index >= 0 && time >= list[index].end)
+				idleStart = Math.max(idleStart, list[index].end);
+			var idle = character.danceIdle ? (dance % 2 == 0 ? 'danceLeft' : 'danceRight') : 'idle';
+			idle += character.idleSuffix;
 			if (character.hasAnimation(idle))
-				pose(character, idle, Math.max(0, time - Conductor.beatToSeconds(beat)));
+				pose(character, idle, Math.max(0, time - idleStart));
 		}
 		applyStagePhase(Conductor.getStep(time));
 	}
 
-	function pose(character:Character, animation:String, elapsed:Float)
+	function pose(character:Character, name:String, elapsedMs:Float)
 	{
-		var spriteAnim = character.animation.getByName(animation);
-		var frame = 0;
-		if (spriteAnim != null)
-			frame = Std.int(Math.max(0, Math.min(spriteAnim.numFrames - 1, elapsed * spriteAnim.frameRate / 1000)));
-		else
+		if (character.getAnimationName() != name || character.isAnimationNull())
 		{
+			character.playAnim(name, true);
+			character.animPaused = true;
+		}
+		if (character.isAnimationNull())
+			return;
+
+		// The playhead is the only clock. Sample the atlas instead of replaying the animation each update.
+		if (character.isCurrentAnimationAnimateAtlas())
+		{
+			var atlas = character.atlas.anim;
 			for (info in character.animationsArray)
-				if (info.anim == animation)
+			{
+				if (info.anim == name && atlas.length > 0)
 				{
-					frame = Std.int(elapsed * info.fps / 1000);
+					var frame = frameAt(elapsedMs, info.fps, atlas.length, info.loop);
+					if (atlas.curFrame != frame)
+						atlas.curFrame = frame;
 					break;
 				}
+			}
 		}
-		character.playAnim(animation, true, false, frame);
+		else
+		{
+			var animation = character.animation.curAnim;
+			if (animation.numFrames > 0)
+			{
+				var frame = frameAt(elapsedMs, animation.frameRate, animation.numFrames, animation.looped);
+				if (animation.curFrame != frame)
+					animation.curFrame = frame;
+			}
+		}
+	}
+
+	static function frameAt(elapsedMs:Float, fps:Float, count:Int, loop:Bool):Int
+	{
+		var frame = Math.floor(elapsedMs * fps / 1000);
+		return loop ? frame % count : Std.int(Math.min(frame, count - 1));
 	}
 
 	function applyStagePhase(step:Float)

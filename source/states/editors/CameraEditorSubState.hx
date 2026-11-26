@@ -32,6 +32,7 @@ class CameraEditorSubState extends FlxSubState
 	var scene:CameraEditorScene;
 	var stageCamera:FlxCamera;
 	var uiCamera:FlxCamera;
+	var ui:FlxSpriteGroup;
 	var overlay:FlxSprite;
 	var timeline:FlxSprite;
 	var labels:FlxSpriteGroup;
@@ -94,6 +95,7 @@ class CameraEditorSubState extends FlxSubState
 	var savedComplete:Void->Void;
 	var audioEnded:Bool = false;
 	var didFinish:Bool = false;
+	var hadTextFocus:Bool = false;
 
 	public function new(song:SwagSong, sections:Array<Float>, playSong:Bool->Void, onFinish:(Array<Dynamic>, Float)->Void)
 	{
@@ -116,10 +118,13 @@ class CameraEditorSubState extends FlxSubState
 		stageCamera = new FlxCamera(0, HEADER, viewportWidth, timelineTop - HEADER);
 		stageCamera.bgColor = 0xFF243047;
 		FlxG.cameras.add(stageCamera, false);
-		uiCamera = new FlxCamera();
+		uiCamera = new FlxCamera(0, 0, FlxG.width, FlxG.height, 1);
 		uiCamera.bgColor = FlxColor.TRANSPARENT;
 		FlxG.cameras.add(uiCamera, false);
-		cameras = [uiCamera];
+		FlxG.mouse.visible = true;
+		ui = new FlxSpriteGroup();
+		ui.cameras = [uiCamera];
+		add(ui);
 
 		try
 		{
@@ -128,7 +133,7 @@ class CameraEditorSubState extends FlxSubState
 		catch (error:Dynamic)
 		{
 			FlxG.log.error('Camera Editor could not load stage preview: $error');
-			add(text(20, 70, FlxG.width - 40, 'Could not load the stage preview. See the log for details.', 18));
+			addUI(text(20, 70, FlxG.width - 40, 'Could not load the stage preview. See the log for details.', 18));
 			button(20, 112, 112, 'Back to Chart', () -> finish(false));
 			return;
 		}
@@ -136,7 +141,7 @@ class CameraEditorSubState extends FlxSubState
 		savedComplete = music.onComplete;
 		music.onComplete = () -> audioEnded = true;
 		scene.sprites.cameras = [stageCamera];
-		add(scene.sprites);
+		insert(0, scene.sprites);
 		viewX = scene.initialCenter.x;
 		viewY = scene.initialCenter.y;
 		centerTimeline(playhead);
@@ -147,16 +152,16 @@ class CameraEditorSubState extends FlxSubState
 		for (_ in 0...48)
 		{
 			var label = new FlxText(0, 0, 65, '', 10);
-			labels.add(label);
+			addUI(label, labels);
 			rulerLabels.push(label);
 		}
 		for (_ in 0...Std.int(FlxG.height / LANE_HEIGHT))
 		{
 			var label = new FlxText(8, 0, TRACK_X - 12, '', 11);
-			labels.add(label);
+			addUI(label, labels);
 			laneLabels.push(label);
 		}
-		add(labels);
+		addUI(labels);
 
 		makeToolbar();
 		makeProperties();
@@ -207,26 +212,26 @@ class CameraEditorSubState extends FlxSubState
 
 	function makeToolbar()
 	{
-		add(rect(0, 0, FlxG.width, HEADER, 0xFF182237));
-		add(text(12, 9, 153, 'Camera Editor', 18));
+		addUI(rect(0, 0, FlxG.width, HEADER, 0xFF182237));
+		addUI(text(12, 9, 153, 'Camera Editor', 18));
 		playButton = button(165, 8, 70, 'Play', togglePlayback);
 		clock = text(245, 10, 188, '', 14);
-		add(clock);
+		addUI(clock);
 
 		var snapBox = new PsychUICheckBox(425, 13, 'Snap', 47);
 		snapBox.checked = snap;
 		snapBox.onClick = () -> snap = snapBox.checked;
-		add(snapBox);
+		addUI(snapBox);
 		var relativeBox = new PsychUICheckBox(490, 13, 'Relative view', 84);
 		relativeBox.onClick = () -> relative = relativeBox.checked;
-		add(relativeBox);
-		add(text(600, 12, 89, 'Passepartout', 11));
+		addUI(relativeBox);
+		addUI(text(600, 12, 89, 'Passepartout', 11));
 		var maskSlider = new PsychUISlider(688, 18, v -> darkness = v, darkness, 0, 1, 80);
 		maskSlider.minText.visible = maskSlider.maxText.visible = maskSlider.valueText.visible = false;
-		add(maskSlider);
+		addUI(maskSlider);
 		var wideBox = new PsychUICheckBox(792, 13, '20:9 bounds', 88);
 		wideBox.onClick = () -> widescreen = wideBox.checked;
-		add(wideBox);
+		addUI(wideBox);
 
 		button(FlxG.width - 164, 8, 66, 'Cancel', () -> finish(false));
 		var apply = button(FlxG.width - 92, 8, 82, 'Apply', () -> finish(true));
@@ -241,30 +246,30 @@ class CameraEditorSubState extends FlxSubState
 			scrollLayers(layerCount);
 		});
 		timelineZoomLabel = text(FlxG.width - 184, timelineTop + 1, 62, 'Scale', 11);
-		add(timelineZoomLabel);
+		addUI(timelineZoomLabel);
 		timeZoom = new PsychUISlider(FlxG.width - 120, timelineTop + 8, v -> zoomTimeline(v, TRACK_X + trackWidth() / 2), 1, 1, 64, 105);
 		timeZoom.decimals = 0;
 		timeZoom.minText.visible = timeZoom.maxText.visible = timeZoom.valueText.visible = false;
-		add(timeZoom);
-		add(text(24, FlxG.height - 20, 93, 'Focus Camera', 11));
-		add(text(130, FlxG.height - 20, 93, 'Zoom Camera', 11));
+		addUI(timeZoom);
+		addUI(text(24, FlxG.height - 20, 93, 'Focus Camera', 11));
+		addUI(text(130, FlxG.height - 20, 93, 'Zoom Camera', 11));
 	}
 
 	function makeProperties()
 	{
 		var x = viewportWidth + 12;
-		add(text(x, 297, 220, 'Right-click a lane to place an event.\nDrag a clip to move it or its edge to resize.\n\nSpace  Play / pause\nCtrl + Z / Y  Undo / redo\nCtrl + C / V  Copy / paste\nShift + wheel  Zoom timeline\nCtrl + wheel  Scroll layers\nMiddle drag  Pan', 12));
+		addUI(text(x, 297, 220, 'Right-click a lane to place an event.\nDrag a clip to move it or its edge to resize.\n\nSpace  Play / pause\nCtrl + Z / Y  Undo / redo\nCtrl + C / V  Copy / paste\nShift + wheel  Zoom timeline\nCtrl + wheel  Scroll layers\nMiddle drag  Pan', 12));
 		panel = new FlxSpriteGroup();
-		add(panel);
+		addUI(panel);
 		selectedLabel = text(x, 50, 218, '', 16);
-		panel.add(selectedLabel);
+		addUI(selectedLabel, panel);
 		numberField(panel, x, 79, 'Time (ms)', 1, 0, songLength, 3, c -> c.time, (c, v) -> c.time = v);
 		numberField(panel, x, 107, 'Duration (steps)', 0.5, 0, 9999, 2, c -> c.value.duration, (c, v) -> c.value.duration = v);
 
 		focusOnly = new FlxSpriteGroup();
 		zoomOnly = new FlxSpriteGroup();
-		panel.add(focusOnly);
-		panel.add(zoomOnly);
+		addUI(focusOnly, panel);
+		addUI(zoomOnly, panel);
 		numberField(focusOnly, x, 163, 'X / offset', 10, -99999, 99999, 2, c -> c.value.x, (c, v) -> c.value.x = v);
 		numberField(focusOnly, x, 191, 'Y / offset', 10, -99999, 99999, 2, c -> c.value.y, (c, v) -> c.value.y = v);
 		numberField(zoomOnly, x, 163, 'Zoom', 0.05, 0.01, 20, 3, c -> c.value.zoom, (c, v) -> c.value.zoom = v);
@@ -277,7 +282,7 @@ class CameraEditorSubState extends FlxSubState
 			changeSelected(c -> c.value.zoom = value, false);
 		}, 1, 0.1, 3, 195);
 		eventZoom.minText.visible = eventZoom.maxText.visible = eventZoom.valueText.visible = false;
-		zoomOnly.add(eventZoom);
+		addUI(eventZoom, zoomOnly);
 		properties.push(c -> eventZoom.value = FlxMath.bound(c.value.zoom, 0.1, 3));
 		choiceField(panel, x, 251, 'Direction', _ -> CameraCue.directions, c -> c.value.direction, (c, v) -> c.value.direction = v);
 		choiceField(panel, x, 223, 'Easing', c -> c.name == CameraCue.FOCUS ? CameraCue.eases : CameraCue.eases.filter(ease -> ease != 'classic'),
@@ -289,14 +294,14 @@ class CameraEditorSubState extends FlxSubState
 	function numberField(group:FlxSpriteGroup, x:Int, y:Int, title:String, step:Float, min:Float, max:Float, decimals:Int,
 			read:CameraEditorClip->Float, write:(CameraEditorClip, Float)->Void)
 	{
-		group.add(text(x, y, 111, title, 12));
+		addUI(text(x, y, 111, title, 12), group);
 		var input = new PsychUINumericStepper(x + 110, y + 2, step, min, min, max, decimals, 67);
 		input.onValueChange = function()
 		{
 			if (selection.length == 1 && input.value != read(selection[0]))
 				changeSelected(c -> write(c, input.value));
 		};
-		group.add(input);
+		addUI(input, group);
 		numberInputs.push({input: input, group: group});
 		properties.push(c -> input.value = read(c));
 	}
@@ -304,13 +309,16 @@ class CameraEditorSubState extends FlxSubState
 	function choiceField(group:FlxSpriteGroup, x:Int, y:Int, title:String, choices:CameraEditorClip->Array<String>,
 			read:CameraEditorClip->String, write:(CameraEditorClip, String)->Void)
 	{
-		group.add(text(x, y, 89, title, 12));
-		var input = new PsychUIDropDownMenu(x + 91, y, [], (_, value) ->
+		addUI(text(x, y, 89, title, 12), group);
+		var input:PsychUIDropDownMenu = null;
+		input = new PsychUIDropDownMenu(x + 91, y, [], (_, value) ->
 		{
 			if (selection.length == 1 && value != read(selection[0]))
 				changeSelected(c -> write(c, value));
+			if (PsychUIInputText.focusOn == input)
+				PsychUIInputText.focusOn = null;
 		}, 132, 6);
-		group.add(input);
+		addUI(input, group);
 		properties.push(c ->
 		{
 			var options = choices(c);
@@ -323,11 +331,11 @@ class CameraEditorSubState extends FlxSubState
 	function makeAddMenu()
 	{
 		addMenu = new FlxSpriteGroup();
-		addMenu.add(rect(0, 0, 130, 58, 0xFF202B42));
-		addMenu.add(new PsychUIButton(4, 4, 'Focus Camera', () -> addClip(CameraCue.FOCUS), 122, 23));
-		addMenu.add(new PsychUIButton(4, 31, 'Zoom Camera', () -> addClip(CameraCue.ZOOM), 122, 23));
+		addUI(rect(0, 0, 130, 58, 0xFF202B42), addMenu);
+		addUI(new PsychUIButton(4, 4, 'Focus Camera', () -> addClip(CameraCue.FOCUS), 122, 23), addMenu);
+		addUI(new PsychUIButton(4, 31, 'Zoom Camera', () -> addClip(CameraCue.ZOOM), 122, 23), addMenu);
 		addMenu.visible = addMenu.active = false;
-		add(addMenu);
+		addUI(addMenu);
 	}
 
 	function changeSelected(change:CameraEditorClip->Void, ?record:Bool = true)
@@ -360,7 +368,13 @@ class CameraEditorSubState extends FlxSubState
 	function canvas():FlxSprite
 	{
 		var sprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, FlxColor.TRANSPARENT, true);
-		add(sprite);
+		return addUI(sprite);
+	}
+
+	function addUI<T:FlxSprite>(sprite:T, ?group:FlxSpriteGroup):T
+	{
+		sprite.cameras = [uiCamera];
+		(group == null ? ui : group).add(sprite);
 		return sprite;
 	}
 
@@ -372,9 +386,7 @@ class CameraEditorSubState extends FlxSubState
 
 	function button(x:Int, y:Int, width:Int, label:String, click:Void->Void):PsychUIButton
 	{
-		var button = new PsychUIButton(x, y, label, click, width, 25);
-		add(button);
-		return button;
+		return addUI(new PsychUIButton(x, y, label, click, width, 25));
 	}
 
 	function snapshot():CameraEditorSnapshot
@@ -521,8 +533,9 @@ class CameraEditorSubState extends FlxSubState
 
 	override function update(elapsed:Float)
 	{
+		var menuWasOpen = addMenu != null && addMenu.visible;
 		super.update(elapsed);
-		if (didFinish || scene == null)
+		if (didFinish || handleEscape() || scene == null)
 			return;
 
 		if (zoomUndo != null && !eventZoom.movingHandle)
@@ -543,28 +556,41 @@ class CameraEditorSubState extends FlxSubState
 			timelineDirty = true;
 		}
 
-		if (PsychUIInputText.focusOn == null && handleKeys())
-			return;
+		var field = PsychUIInputText.focusOn;
+		if (field != null && (!field.exists || !field.visible || !field.active))
+			PsychUIInputText.focusOn = null;
+		if (PsychUIInputText.focusOn == null)
+			handleKeys();
 
-		handlePointer();
+		// A context-menu click can create a clip and close the menu in super.update().
+		if (!menuWasOpen || addMenu.visible)
+			handlePointer();
 		refresh();
+		hadTextFocus = PsychUIInputText.focusOn != null;
 	}
 
-	function handleKeys():Bool
+	function handleEscape():Bool
+	{
+		if (!FlxG.keys.justPressed.ESCAPE)
+			return false;
+		if (PsychUIInputText.focusOn != null || hadTextFocus)
+			PsychUIInputText.focusOn = null;
+		else if (addMenu != null && addMenu.visible)
+			showMenu(false);
+		else
+		{
+			finish(false);
+			return true;
+		}
+		hadTextFocus = false;
+		return false;
+	}
+
+	function handleKeys():Void
 	{
 		var keys = FlxG.keys;
-		if (keys.justPressed.ESCAPE)
-		{
-			if (addMenu.visible)
-				showMenu(false);
-			else
-			{
-				finish(false);
-				return true;
-			}
-		}
 		if (drag != '' || eventZoom.movingHandle)
-			return false;
+			return;
 		if (keys.justPressed.SPACE)
 			togglePlayback();
 		if (keys.pressed.CONTROL)
@@ -601,7 +627,6 @@ class CameraEditorSubState extends FlxSubState
 			if (screenAt(playhead) < TRACK_X || screenAt(playhead) > FlxG.width)
 				centerTimeline(playhead);
 		}
-		return false;
 	}
 
 	function paste()
