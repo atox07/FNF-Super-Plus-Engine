@@ -499,7 +499,10 @@ class StageChanger
 			game.gfGroup.visible = !(sd.hide_girlfriend == true);
 
 		if (!flags.exists('nozoom') && sd.defaultZoom != null)
+		{
+			game.cancelCameraZoomCue();
 			game.defaultCamZoom = num(sd.defaultZoom, game.defaultCamZoom);
+		}
 
 		if (!flags.exists('nocam'))
 		{

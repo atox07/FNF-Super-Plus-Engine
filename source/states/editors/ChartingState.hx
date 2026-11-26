@@ -22,6 +22,7 @@ import states.editors.content.Prompt;
 import states.editors.content.*;
 import backend.Song;
 import backend.StageData;
+import backend.CameraCue;
 import backend.Difficulty;
 import backend.Highscore;
 import backend.AssetLoader;
@@ -47,6 +48,7 @@ enum abstract UndoAction(String)
 	var DELETE_NOTE = 'Delete Note';
 	var MOVE_NOTE = 'Move Note';
 	var SELECT_NOTE = 'Select Note';
+	var CAMERA_EVENTS = 'Edit Camera Events';
 }
 
 enum abstract ChartingTheme(String)
@@ -140,7 +142,9 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 		[
 			'Change UI',
 			"Change noteskin and notesplash.\nValue 1: Noteskin name (leave blank to keep current)\nValue 2: Notesplash name (leave blank to keep current)\nValue 3: UI style name (leave blank to keep current)"
-		]
+		],
+		[CameraCue.FOCUS, 'Camera focus and motion. Edit in View > Camera Editor.'],
+		[CameraCue.ZOOM, 'Camera zoom and easing. Edit in View > Camera Editor.']
 	];
 
 	public static var keysArray:Array<FlxKey> = [ONE, TWO, THREE, FOUR, FIVE, SIX, SEVEN, EIGHT]; // Used for Vortex Editor
@@ -5634,6 +5638,63 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 	var noteTypeLabelsButton:PsychUIButton;
 	var vortexEditorButton:PsychUIButton;
 
+	function openCameraEditor()
+	{
+		if (isMovingNotes)
+			return;
+		if (PlayState.SONG == null || FlxG.sound.music == null || FlxG.sound.music.length <= 0)
+		{
+			showOutput('Load a chart with audio to open the Camera Editor.', true);
+			return;
+		}
+
+		updateChartData();
+		ChartEditorTiming.syncConductor(PlayState.SONG);
+		PsychUIInputText.focusOn = null;
+		openSubState(new CameraEditorSubState(PlayState.SONG, cachedSectionTimes.copy(), setSongPlaying, applyCameraEditorEvents));
+	}
+
+	function applyCameraEditorEvents(data:Array<Dynamic>, time:Float)
+	{
+		if (data != null)
+		{
+			var previous = events.copy();
+			var existing:Map<String, Array<EventMetaNote>> = [];
+			for (event in previous)
+			{
+				var key = Json.stringify(event.songData);
+				if (!existing.exists(key))
+					existing.set(key, []);
+				existing.get(key).push(event);
+			}
+
+			var next:Array<EventMetaNote> = [];
+			for (group in data)
+			{
+				var match = existing.get(Json.stringify(group));
+				next.push(match != null && match.length > 0 ? match.pop() : createEvent(group));
+			}
+			replaceCameraEditorEvents(next);
+			addUndoAction(CAMERA_EVENTS, {before: previous, after: next});
+			showOutput('Camera events applied. Save the chart to keep them.');
+		}
+
+		songFinished = false;
+		FlxG.sound.music.time = vocals.time = opponentVocals.time = time;
+		Conductor.songPosition = time + Conductor.offset;
+		loadSection(sectionIndexForTime(Conductor.songPosition));
+		updateScrollY();
+		forceDataUpdate = true;
+	}
+
+	function replaceCameraEditorEvents(replacement:Array<EventMetaNote>)
+	{
+		resetSelectedNotes();
+		events = replacement.copy();
+		updateChartData();
+		softReloadNotes();
+	}
+
 	function addViewTab()
 	{
 		var tab = upperBox.getTab('View');
@@ -5641,6 +5702,11 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 		var btnX = tab.x - upperBox.x;
 		var btnY = 1;
 		var btnWid = Std.int(tab.width);
+
+		var cameraButton = new PsychUIButton(btnX, btnY, '  Camera Editor', openCameraEditor, btnWid);
+		cameraButton.text.alignment = LEFT;
+		tab_group.add(cameraButton);
+		btnY += 22;
 
 		if (chartEditorSave.data.waveformEnabled != null)
 			waveformEnabled = chartEditorSave.data.waveformEnabled;
@@ -6014,7 +6080,7 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 			arr.push(note.songData);
 		}
 
-		events.sort(PlayState.sortByTime);
+		haxe.ds.ArraySort.sort(events, PlayState.sortByTime);
 		PlayState.SONG.events = [];
 		for (event in events)
 			PlayState.SONG.events.push(event.songData);
@@ -7756,6 +7822,9 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 	#if desktop
 	function onDropFile(path:String):Void
 	{
+		if (subState is CameraEditorSubState)
+			return;
+
 		if (path == null || path.length < 1)
 			return;
 
@@ -8081,6 +8150,9 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 				actionPushNotes(action.data.originalNotes, action.data.originalEvents);
 				onSelectNote();
 
+			case CAMERA_EVENTS:
+				replaceCameraEditorEvents(action.data.before);
+
 			case SELECT_NOTE:
 				resetSelectedNotes();
 				selectedNotes = action.data.old;
@@ -8115,6 +8187,9 @@ class ChartingState extends MusicBeatState implements PsychUIEventHandler.PsychU
 				actionRemoveNotes(action.data.originalNotes, action.data.originalEvents);
 				actionPushNotes(action.data.movedNotes, action.data.movedEvents);
 				onSelectNote();
+
+			case CAMERA_EVENTS:
+				replaceCameraEditorEvents(action.data.after);
 
 			case SELECT_NOTE:
 				resetSelectedNotes();

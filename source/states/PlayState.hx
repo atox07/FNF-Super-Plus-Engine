@@ -3,6 +3,8 @@ package states;
 import sys.thread.Thread;
 import backend.Highscore;
 import backend.StageData;
+import backend.CameraCue;
+import backend.CameraCue.CameraTransition;
 import backend.WeekData;
 import backend.Song;
 import backend.Rating;
@@ -100,6 +102,8 @@ class PlayState extends MusicBeatState
 
 	//event variables
 	private var isCameraOnForcedPos:Bool = false;
+	var focusCameraCue:CameraTransition;
+	var zoomCameraCue:CameraTransition;
 
 	public var boyfriendMap:Map<String, Character> = new Map<String, Character>();
 	public var dadMap:Map<String, Character> = new Map<String, Character>();
@@ -737,7 +741,7 @@ class PlayState extends MusicBeatState
 		if(eventNotes.length > 0)
 		{
 			for (event in eventNotes) event.strumTime -= eventEarlyTrigger(event);
-			eventNotes.sort(sortByTime);
+			haxe.ds.ArraySort.sort(eventNotes, sortByTime);
 		}
 
 		// Pixel dialogue (data/<song>/dialogue-pixel.json) for ANY stage.
@@ -2718,9 +2722,8 @@ public function startPixelDialogue(dialogueFile:PixelDialogueFile, ?onFinish:Voi
 	public function checkEventNote() {
 		while(eventNotes.length > 0) {
 			var leStrumTime:Float = eventNotes[0].strumTime;
-			if(Conductor.songPosition < leStrumTime) {
-				return;
-			}
+			if (Conductor.songPosition < leStrumTime)
+				break;
 
 			var value1:String = '';
 			if(eventNotes[0].value1 != null)
@@ -2733,6 +2736,74 @@ public function startPixelDialogue(dialogueFile:PixelDialogueFile, ?onFinish:Voi
 			triggerEvent(eventNotes[0].event, value1, value2, leStrumTime);
 			eventNotes.shift();
 		}
+		applyCameraCues(Conductor.songPosition);
+	}
+
+	function applyCameraCues(time:Float)
+	{
+		if (focusCameraCue != null && !inCutscene && !freezeCamera)
+		{
+			var point = focusCameraCue.sample(time);
+			camFollow.setPosition(point.x, point.y);
+			camGame.followLerp = 0;
+			var center = FlxPoint.get(point.x, point.y);
+			camGame.focusOn(center);
+			center.put();
+		}
+		if (zoomCameraCue != null)
+		{
+			var zoom = Math.max(0.01, zoomCameraCue.sample(time).x);
+			camGame.zoom = Math.max(0.01, camGame.zoom + zoom - defaultCamZoom);
+			defaultCamZoom = zoom;
+			if (zoomCameraCue.complete(time))
+				zoomCameraCue = null;
+		}
+	}
+
+	public function cancelCameraZoomCue():Void
+		zoomCameraCue = null;
+
+	function startCameraCue(name:String, payload:String, time:Float)
+	{
+		if (camFollow == null || camGame == null)
+			return;
+
+		var value = CameraCue.read(name, payload);
+		var step = CameraCue.stepLength(SONG.bpm, time - ClientPrefs.data.noteOffset);
+		if (name == CameraCue.ZOOM)
+		{
+			var from = zoomCameraCue == null ? defaultCamZoom : zoomCameraCue.sample(time).x;
+			var stageName = stageChanger != null && stageChanger.current != '' ? stageChanger.current : curStage;
+			var zoom = value.zoom * (value.mode == 'Stage' ? StageData.getStageFile(stageName).defaultZoom : 1);
+			zoomCameraCue = new CameraTransition(time, {x: from, y: 0}, {x: zoom, y: 0}, value, step);
+			return;
+		}
+
+		if (value.target == 'Section')
+		{
+			focusCameraCue = null;
+			isCameraOnForcedPos = false;
+			moveCameraSection();
+			return;
+		}
+
+		var target = switch (value.target)
+		{
+			case 'Player': CameraCue.focus(boyfriend, value.target, boyfriendCameraOffset);
+			case 'Opponent': CameraCue.focus(dad, value.target, opponentCameraOffset);
+			case 'Girlfriend': CameraCue.focus(gf, value.target, girlfriendCameraOffset);
+			default: {x: 0.0, y: 0.0};
+		};
+		if (target == null)
+			return;
+
+		target.x += value.x;
+		target.y += value.y;
+		var from = focusCameraCue == null
+			? {x: camGame.scroll.x + camGame.width * 0.5, y: camGame.scroll.y + camGame.height * 0.5}
+			: focusCameraCue.sample(time);
+		focusCameraCue = new CameraTransition(time, from, target, value, step, cameraSpeed);
+		isCameraOnForcedPos = true;
 	}
 
 	public function triggerEvent(eventName:String, value1:String, value2:String, strumTime:Float) {
@@ -2813,7 +2884,11 @@ public function startPixelDialogue(dialogueFile:PixelDialogueFile, ?onFinish:Voi
 					char.specialAnim = true;
 				}
 
+			case CameraCue.FOCUS | CameraCue.ZOOM:
+				startCameraCue(eventName, value1, strumTime);
+
 			case 'Camera Follow Pos':
+				focusCameraCue = null;
 				if(camFollow != null)
 				{
 					isCameraOnForcedPos = false;

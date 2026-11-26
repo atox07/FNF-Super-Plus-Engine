@@ -204,16 +204,15 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 		#if sys
 		if (stageJson.objects == null || stageJson.objects.length < 1)
 		{
-			var luaPath:String = findStageLua(lastLoadedStage);
-			if (luaPath != null && FileSystem.exists(luaPath))
+			var fromLua = getLuaStagePreview(lastLoadedStage);
+			luaPhases = fromLua.phases;
+			luaSkippedHud = fromLua.skippedHud;
+			if (fromLua.found)
 			{
-				var fromLua:Array<Dynamic> = loadStageLuaObjects(luaPath);
-				if (fromLua.length < 1)
-					fromLua = parsePlainStageLua(luaPath); // hand-written Lua, no --@editor-meta
-				if (fromLua.length > 0)
+				if (fromLua.objects.length > 0)
 				{
-					stageJson.objects = fromLua;
-					var nSpr:Int = [for (o in fromLua) if (!StageData.reservedNames.contains(o.type)) o].length;
+					stageJson.objects = fromLua.objects;
+					var nSpr:Int = [for (o in fromLua.objects) if (!StageData.reservedNames.contains(o.type)) o].length;
 					showOutput('Loaded $nSpr sprite(s) from Lua.'
 						+ (luaSkippedHud > 0 ? ' $luaSkippedHud HUD sprite(s) skipped.' : '')
 						+ (luaPhases.length > 0 ? ' ${luaPhases.length} step change(s): use , and . to preview.' : ''));
@@ -296,7 +295,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 		applyPhasePreview();
 	}
 
-	function hcSpr(name:String, image:String, x:Float, y:Float, scrollX:Float = 1, scrollY:Float = 1, scale:Float = 1, filters:Dynamic = null):Dynamic
+	static function hcSpr(name:String, image:String, x:Float, y:Float, scrollX:Float = 1, scrollY:Float = 1, scale:Float = 1, filters:Dynamic = null):Dynamic
 	{
 		if (filters == null)
 			filters = HIGH_QUALITY;
@@ -304,7 +303,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 			color: 'FFFFFF', filters: filters, flipX: false, flipY: false, antialiasing: true};
 	}
 
-	function hcAnim(name:String, image:String, x:Float, y:Float, anims:Array<Dynamic>, scrollX:Float = 1, scrollY:Float = 1, scale:Float = 1, filters:Dynamic = null):Dynamic
+	static function hcAnim(name:String, image:String, x:Float, y:Float, anims:Array<Dynamic>, scrollX:Float = 1, scrollY:Float = 1, scale:Float = 1, filters:Dynamic = null):Dynamic
 	{
 		if (filters == null)
 			filters = HIGH_QUALITY;
@@ -312,7 +311,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 			color: 'FFFFFF', filters: filters, flipX: false, flipY: false, antialiasing: true, animations: anims, firstAnimation: anims[0].anim};
 	}
 
-	function getHardcodedObjects(stageName:String):Array<Dynamic>
+	public static function getHardcodedObjects(stageName:String):Array<Dynamic>
 	{
 		switch (stageName)
 		{
@@ -1051,7 +1050,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 
 	// Reads the animations from a Sparrow XML file: one anim per prefix
 	// (the SubTexture name without the trailing frame number).
-	function readXmlAnimations(xmlPath:String):Array<AnimArray>
+	static function readXmlAnimations(xmlPath:String):Array<AnimArray>
 	{
 		var result:Array<AnimArray> = [];
 		#if sys
@@ -2663,7 +2662,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 	}
 
 	// Finds stages/<name>.lua in the current mod, any mod, or any assets folder.
-	function findStageLua(stageName:String):String
+	static function findStageLua(stageName:String):String
 	{
 		#if sys
 		var cands:Array<String> = [];
@@ -2707,7 +2706,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 	}
 
 	// Splits the arguments of the first "fn(...)" call found in a Lua line. Returns null if the line has no such call.
-	function luaCallArgs(line:String, fn:String):Array<String>
+	static function luaCallArgs(line:String, fn:String):Array<String>
 	{
 		var idx:Int = line.indexOf(fn + '(');
 		if (idx < 0)
@@ -2768,7 +2767,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 		return null;
 	}
 
-	function luaFloat(s:String, def:Float):Float
+	static function luaFloat(s:String, def:Float):Float
 	{
 		if (s == null)
 			return def;
@@ -2782,7 +2781,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 	var phaseGroup:FlxSpriteGroup;
 	var phaseTxt:FlxText;
 
-	function luaNumOrNull(s:String):Null<Float>
+	static function luaNumOrNull(s:String):Null<Float>
 	{
 		if (s == null)
 			return null;
@@ -2790,7 +2789,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 		return Math.isNaN(f) ? null : f;
 	}
 
-	function countMatches(r:EReg, s:String):Int
+	static function countMatches(r:EReg, s:String):Int
 	{
 		var n:Int = 0;
 		var pos:Int = 0;
@@ -2807,10 +2806,10 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 	// - onCreate: makeLuaSprite / makeAnimatedLuaSprite / makeGraphic + setScrollFactor, scaleObject, setProperty,
 	//   addAnimationByPrefix, setObjectCamera (HUD sprites are skipped), addLuaSprite(name, front).
 	// - "if curStep == N then ... end" blocks (setProperty / doTweenAlpha/X/Y / scaleObject) become preview phases (luaPhases).
-	function parsePlainStageLua(luaPath:String):Array<Dynamic>
+	static function parsePlainStageLua(luaPath:String):LuaStagePreview
 	{
-		luaPhases = [];
-		luaSkippedHud = 0;
+		var luaPhases:Array<LuaPhase> = [];
+		var luaSkippedHud = 0;
 		var created:Array<Dynamic> = [];
 		var byName:Map<String, Dynamic> = [];
 		var added:Array<String> = [];
@@ -3146,7 +3145,17 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 		steps.sort(function(x:Int, y:Int):Int return x - y);
 		for (st in steps)
 			luaPhases.push({step: st, changes: phaseMap.get(st)});
-		return result;
+		return {objects: result, phases: luaPhases, skippedHud: luaSkippedHud, found: true};
+	}
+
+	public static function getLuaStagePreview(stageName:String):LuaStagePreview
+	{
+		var luaPath = findStageLua(stageName);
+		if (luaPath == null)
+			return {objects: [], phases: [], skippedHud: 0, found: false};
+
+		var objects = loadStageLuaObjects(luaPath);
+		return objects.length > 0 ? {objects: objects, phases: [], skippedHud: 0, found: true} : parsePlainStageLua(luaPath);
 	}
 
 	function stepPhase(dir:Int)
@@ -3196,7 +3205,7 @@ class StageEditorState extends MusicBeatState implements PsychUIEventHandler.Psy
 	}
 
 	// Reads the "--@objects" line from the "--@editor-meta" block of a stage Lua.
-	function loadStageLuaObjects(luaPath:String):Array<Dynamic>
+	static function loadStageLuaObjects(luaPath:String):Array<Dynamic>
 	{
 		#if sys
 		try
@@ -4542,6 +4551,8 @@ typedef PngEntry =
 	var hasXml:Bool;
 	var root:String; // images folder it was found in (e.g. 'mods/images/', 'assets/shared/images/')
 }
+
+typedef LuaStagePreview = {var objects:Array<Dynamic>; var phases:Array<LuaPhase>; var skippedHud:Int; var found:Bool;}
 
 typedef LuaPhase =
 {
